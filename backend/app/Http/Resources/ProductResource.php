@@ -39,7 +39,7 @@ class ProductResource extends JsonResource
                 'price' => $bestAvailable->price,
                 'stock' => $bestAvailable->stock,
             ] : null,
-            'max_available_stock' => (int) ($sortedOffers->max('stock') ?? 0),
+            'max_available_stock' => (int) $sortedOffers->sum('stock'),
             'vendor_offers' => $sortedOffers->map(fn ($offer) => [
                 'vendor_id' => $offer->vendor->id,
                 'vendor_name' => $offer->vendor->name,

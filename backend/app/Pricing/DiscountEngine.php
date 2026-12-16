@@ -38,9 +38,9 @@ class DiscountEngine
      */
     public function evaluate(array $resolvedItems, ?Customer $customer = null): PricingSummary
     {
-        $itemsByProductId = [];
+        $itemsByLineKey = [];
         foreach ($resolvedItems as $item) {
-            $itemsByProductId[$item->product->id] = $item;
+            $itemsByLineKey[$item->lineKey()] = $item;
         }
 
         $context = new PricingContext(
@@ -58,12 +58,12 @@ class DiscountEngine
             $result = $rule->calculate($context);
             $effectiveRuleTotal = 0.0;
 
-            foreach ($result->itemBreakdown as $productId => $amount) {
-                if (! isset($itemsByProductId[$productId])) {
+            foreach ($result->itemBreakdown as $lineKey => $amount) {
+                if (! isset($itemsByLineKey[$lineKey])) {
                     continue;
                 }
 
-                $applied = $itemsByProductId[$productId]->applyDiscount(
+                $applied = $itemsByLineKey[$lineKey]->applyDiscount(
                     rule: $result->rule,
                     label: $result->label,
                     amount: $amount,

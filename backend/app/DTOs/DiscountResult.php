@@ -5,7 +5,7 @@ namespace App\DTOs;
 readonly class DiscountResult
 {
     /**
-     * @param  array<int, float>  $itemBreakdown  Map of product_id => discount amount
+     * @param  array<string, float>  $itemBreakdown  Map of lineKey ("product_id:vendor_id") => discount amount
      */
     public function __construct(
         public string $rule,

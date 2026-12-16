@@ -1,5 +1,5 @@
 import { AlertCircle, ArrowRight, Crown, Loader2, Minus, Plus, ShoppingBag, Store, Trash2 } from 'lucide-react';
-import type { CartEntry, Customer, PricingSummary, Product } from '../types';
+import type { CartEntry, Customer, PricedCartItem, PricingSummary, Product } from '../types';
 import { formatMoney } from '../api/client';
 
 interface CartSidebarProps {
@@ -29,9 +29,12 @@ export function CartSidebar({
   previewError,
   onProceedToReview,
 }: CartSidebarProps) {
-  const pricedItemByProductId = new Map(
-    (preview?.items ?? []).map((item) => [item.product_id, item])
-  );
+  const allocationsByProductId = new Map<number, PricedCartItem[]>();
+  for (const item of preview?.items ?? []) {
+    const list = allocationsByProductId.get(item.product_id) ?? [];
+    list.push(item);
+    allocationsByProductId.set(item.product_id, list);
+  }
 
   return (
     <aside className="sticky top-6 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -84,7 +87,26 @@ export function CartSidebar({
         <div className="mt-4 space-y-3">
           {cart.map((entry) => {
             const product = productsById[entry.product_id];
-            const priced = pricedItemByProductId.get(entry.product_id);
+            const allocations = allocationsByProductId.get(entry.product_id) ?? [];
+            const isSplit = allocations.length > 1;
+            const totalSubtotal = allocations.reduce((sum, a) => sum + a.line_subtotal, 0);
+            const totalDiscount = allocations.reduce((sum, a) => sum + a.discount_amount, 0);
+            const totalLine = allocations.reduce((sum, a) => sum + a.line_total, 0);
+
+            const aggregatedDiscounts = Array.from(
+              allocations
+                .flatMap((a) => a.applied_discounts)
+                .reduce((map, d) => {
+                  const prev = map.get(d.rule);
+                  map.set(d.rule, {
+                    rule: d.rule,
+                    label: d.label,
+                    amount: (prev?.amount ?? 0) + d.amount,
+                  });
+                  return map;
+                }, new Map<string, { rule: string; label: string; amount: number }>())
+                .values()
+            );
 
             if (!product) return null;
 
@@ -98,11 +120,31 @@ export function CartSidebar({
                     <div className="truncate text-sm font-medium text-slate-900">
                       {product.name}
                     </div>
-                    {priced ? (
+                    {allocations.length === 1 ? (
                       <div className="mt-0.5 flex items-center gap-1 text-xs text-indigo-700">
                         <Store className="h-3 w-3 shrink-0" />
-                        <span className="truncate">{priced.vendor.name}</span>
-                        <span className="text-slate-400">· {formatMoney(priced.unit_price)} ea</span>
+                        <span className="truncate">{allocations[0].vendor.name}</span>
+                        <span className="text-slate-400">
+                          · {formatMoney(allocations[0].unit_price)} ea
+                        </span>
+                      </div>
+                    ) : isSplit ? (
+                      <div className="mt-1 space-y-0.5">
+                        <span className="inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                          Split across {allocations.length} vendors
+                        </span>
+                        {allocations.map((alloc) => (
+                          <div
+                            key={`${alloc.product_id}-${alloc.vendor.id}`}
+                            className="flex items-center gap-1 text-xs text-indigo-700"
+                          >
+                            <Store className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{alloc.vendor.name}</span>
+                            <span className="text-slate-500">
+                              · {alloc.quantity} × {formatMoney(alloc.unit_price)}
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     ) : (
                       <div className="mt-0.5 text-xs text-slate-400">Calculating best vendor...</div>
@@ -142,23 +184,23 @@ export function CartSidebar({
                     </button>
                   </div>
 
-                  {priced && (
+                  {allocations.length > 0 && (
                     <div className="text-right">
-                      {priced.discount_amount > 0 && (
+                      {totalDiscount > 0 && (
                         <div className="text-[11px] text-slate-400 line-through">
-                          {formatMoney(priced.line_subtotal)}
+                          {formatMoney(totalSubtotal)}
                         </div>
                       )}
                       <div className="text-sm font-semibold text-slate-900">
-                        {formatMoney(priced.line_total)}
+                        {formatMoney(totalLine)}
                       </div>
                     </div>
                   )}
                 </div>
 
-                {priced && priced.applied_discounts.length > 0 && (
+                {aggregatedDiscounts.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {priced.applied_discounts.map((d, idx) => (
+                    {aggregatedDiscounts.map((d, idx) => (
                       <span
                         key={`${d.rule}-${idx}`}
                         className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"

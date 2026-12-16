@@ -43,19 +43,21 @@ This document explains **what was built**, **how the components fit together**, 
 
 ---
 
-## 4. Lowest-Price Selection & Concurrency: `BestPriceResolver` + `lockForUpdate()`
+## 4. Lowest-Price Selection & Greedy Multi-Vendor Splitting: `BestPriceResolver` + `lockForUpdate()`
 
 - **Chosen**: Dedicated `BestPriceResolver` service that:
   1. Merges duplicate `product_id` entries in the incoming cart first.
-  2. Queries `vendor_products` where `stock >= quantity`, ordered by `price ASC, vendor_id ASC`.
-  3. Uses `SELECT ... FOR UPDATE` (`lockForUpdate()`) during `placeOrder()` inside `DB::transaction()`, then decrements the winning vendor's stock.
+  2. Queries all in-stock `vendor_products` (`stock > 0`), ordered by `price ASC, vendor_id ASC`, using `SELECT ... FOR UPDATE` (`lockForUpdate()`) during `placeOrder()` inside `DB::transaction()`.
+  3. **Greedily allocates** requested units starting from the cheapest vendor (`min($remaining, $offer->stock)`), exhausting the lowest-priced store first and spilling any remaining units to the next cheapest vendor(s).
+  4. Throws `InsufficientStockException` (HTTP `422`) only when the **combined stock across all vendors** is less than the requested quantity.
 - **Alternatives Considered**:
-  1. *Picking lowest price ignoring stock*: Could assign an out-of-stock vendor when another vendor has stock available.
+  1. *Single-vendor-only fulfillment (`where('stock', '>=', $quantity)->first()`)*: Simpler, because each product maps 1-to-1 to a single vendor—but suboptimal for customers. If Vendor A has 10 units at \$42 and Vendor B has 50 units at \$48, ordering 15 units would skip Vendor A completely and charge \$48 for all 15 units instead of 10 × \$42 + 5 × \$48.
   2. *Allowing the frontend to send `vendor_id` and `unit_price`*: Security flaw—clients could spoof prices or submit stale vendor selections.
   3. *No row locking*: Under concurrent checkouts, two customers could buy the last item from the same vendor, causing negative stock.
 - **Why this path**:
-  - The backend is the **single source of truth** for vendor selection, pricing, and stock.
-  - Merging duplicate `product_id`s ensures that submitting `[{product_id: 1, qty: 2}, {product_id: 1, qty: 2}]` validates stock for 4 units and triggers quantity tiers accurately.
+  - Guarantees the **true mathematical minimum cost** for the customer when adding items one by one past the cheapest vendor's stock limit, while locking and decrementing stock safely on every allocated vendor offer.
+  - Because a single product can now produce multiple `ResolvedCartItem` allocations (one per vendor), `DiscountEngine` and all `DiscountRuleInterface` implementations key item breakdowns by a composite `lineKey` (`"{product_id}:{vendor_id}"`).
+  - `QuantityDiscountRule` sums total quantity **per `product_id` across all vendor splits** before resolving the bulk tier—so ordering 5 units split as 3 + 2 across two stores still earns the 5+ unit tier (10% off) on both allocations rather than penalizing the customer for vendor stock limits.
   - Deterministic tie-breaking (`orderBy('vendor_id', 'asc')`) guarantees reproducible results in tests and production when two vendors list the exact same price.
 
 ---
@@ -91,5 +93,5 @@ This document explains **what was built**, **how the components fit together**, 
 - **Alternatives Considered**:
   1. *SQLite `:memory:` for PHPUnit while running MySQL in Docker*: Faster, but hides MySQL-specific constraints, decimal casting nuances, and `FOR UPDATE` locking behavior.
 - **Why this path**:
-  - Running `php artisan test` against `multi_vendor_test` in MySQL 8 gives 100% parity between tests and runtime, while still completing all 13 tests (57 assertions) in ~1.3 seconds.
+  - Running `php artisan test` against `multi_vendor_test` in MySQL 8 gives 100% parity between tests and runtime, while still completing all 15 tests (80 assertions) in ~2 seconds.
   - Host port `3307` is mapped to container `3306` so the stack never collides with a developer's local MySQL instance.

@@ -68,7 +68,7 @@ export function OrderReview({
             <div className="divide-y divide-slate-100 px-5">
               {group.items.map((item) => (
                 <div
-                  key={item.product_id}
+                  key={`${item.product_id}-${item.vendor.id}`}
                   className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
                 >
                   <div>

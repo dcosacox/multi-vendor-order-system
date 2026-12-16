@@ -8,7 +8,7 @@ A standalone **Laravel + React + MySQL (Docker)** e-commerce order-processing sy
 
 ## Features
 
-- **Lowest-Price Vendor Matching (`BestPriceResolver`)**: Automatically selects the cheapest in-stock vendor for each cart item, skipping vendors without sufficient stock.
+- **Greedy Lowest-Price Vendor Matching (`BestPriceResolver`)**: Automatically allocates each product starting from the cheapest in-stock vendor and, if the requested quantity exceeds that vendor's stock, spills the remaining units to the next cheapest vendor(s) until fulfilled (or returns HTTP `422` if combined stock across all vendors is insufficient).
 - **Dynamic Discount Rule Engine (`DiscountRuleInterface` + `DiscountEngine`)**:
   - `CategoryDiscountRule` — 10% off *Electronics*, 5% off *Accessories*
   - `QuantityDiscountRule` — 5% off 3+ units, 10% off 5+ units per product
@@ -16,7 +16,7 @@ A standalone **Laravel + React + MySQL (Docker)** e-commerce order-processing sy
   - Dynamically resolved via Laravel Service Container tagging (`PricingServiceProvider`) from `config/pricing.php`.
 - **Vendor-Grouped Sub-Orders (`OrderProcessingService`)**: Creates 1 main `Order` and N `SubOrder`s (one per winning vendor) inside a database transaction with row-level stock locking (`lockForUpdate()`).
 - **Queued Vendor Notifications (`NotifyVendorJob`)**: Dispatched via `DB::afterCommit()` for each vendor sub-order, processed by a dedicated queue worker, and logged to `backend/storage/logs/laravel.log`.
-- **React + TypeScript Frontend**: Browse catalog, compare vendor prices, manage cart quantities, switch between Standard & Loyalty customers, preview live pricing/discounts, review planned vendor sub-orders, submit orders, and inspect created sub-orders + notification status.
+- **React + TypeScript Frontend**: Browse catalog, compare vendor prices, manage cart quantities, see live split-vendor allocations when a product spans multiple stores, switch between Standard & Loyalty customers, preview live pricing/discounts, review planned vendor sub-orders, submit orders, and inspect created sub-orders + notification status.
 - **Automated Tests**: Unit and feature tests covering lowest-price selection, vendor grouping, discount rules, dynamic container resolution, queue dispatching, log output, and validation.
 
 ---

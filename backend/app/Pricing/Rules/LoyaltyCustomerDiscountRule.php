@@ -37,7 +37,7 @@ class LoyaltyCustomerDiscountRule implements DiscountRuleInterface
             $amount = round($item->lineSubtotal * $this->rate, 2);
 
             if ($amount > 0) {
-                $breakdown[$item->product->id] = $amount;
+                $breakdown[$item->lineKey()] = $amount;
                 $total = round($total + $amount, 2);
             }
         }

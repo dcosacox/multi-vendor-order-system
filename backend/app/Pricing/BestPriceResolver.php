@@ -11,10 +11,12 @@ use App\Models\VendorProduct;
 class BestPriceResolver
 {
     /**
-     * Resolve the lowest-priced available vendor offer for each cart item.
+     * Greedily allocate each product's requested quantity across available vendors
+     * starting from the lowest price first, spilling any remaining units to the
+     * next cheapest vendor(s).
      *
-     * Duplicate product_ids in the cart are merged before stock checks so
-     * combined quantities are validated accurately against a single vendor.
+     * Duplicate product_ids in the cart are merged before allocation so combined
+     * quantities are fulfilled and validated accurately.
      *
      * @param  CartItemInput[]  $cartItems
      * @return ResolvedCartItem[]
@@ -34,13 +36,13 @@ class BestPriceResolver
 
         $resolved = [];
 
-        foreach ($mergedQuantities as $productId => $quantity) {
+        foreach ($mergedQuantities as $productId => $requestedQuantity) {
             /** @var Product $product */
             $product = $products->get($productId);
 
             $offerQuery = VendorProduct::with('vendor')
                 ->where('product_id', $productId)
-                ->where('stock', '>=', $quantity)
+                ->where('stock', '>', 0)
                 ->orderBy('price', 'asc')
                 ->orderBy('vendor_id', 'asc');
 
@@ -48,28 +50,40 @@ class BestPriceResolver
                 $offerQuery->lockForUpdate();
             }
 
-            /** @var VendorProduct|null $bestOffer */
-            $bestOffer = $offerQuery->first();
+            $offers = $offerQuery->get();
+            $totalAvailable = (int) $offers->sum('stock');
 
-            if ($bestOffer === null) {
+            if ($totalAvailable < $requestedQuantity) {
                 throw new InsufficientStockException(
                     productId: $productId,
                     productName: $product?->name ?? "Product #{$productId}",
-                    requestedQuantity: $quantity,
+                    requestedQuantity: $requestedQuantity,
+                    availableQuantity: $totalAvailable,
                 );
             }
 
-            $unitPrice = round((float) $bestOffer->price, 2);
-            $lineSubtotal = round($unitPrice * $quantity, 2);
+            $remaining = $requestedQuantity;
 
-            $resolved[] = new ResolvedCartItem(
-                product: $product,
-                vendor: $bestOffer->vendor,
-                offer: $bestOffer,
-                quantity: $quantity,
-                unitPrice: $unitPrice,
-                lineSubtotal: $lineSubtotal,
-            );
+            foreach ($offers as $offer) {
+                if ($remaining <= 0) {
+                    break;
+                }
+
+                $allocatedQty = min($remaining, $offer->stock);
+                $unitPrice = round((float) $offer->price, 2);
+                $lineSubtotal = round($unitPrice * $allocatedQty, 2);
+
+                $resolved[] = new ResolvedCartItem(
+                    product: $product,
+                    vendor: $offer->vendor,
+                    offer: $offer,
+                    quantity: $allocatedQty,
+                    unitPrice: $unitPrice,
+                    lineSubtotal: $lineSubtotal,
+                );
+
+                $remaining -= $allocatedQty;
+            }
         }
 
         return $resolved;

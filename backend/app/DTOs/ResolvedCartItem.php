@@ -25,6 +25,14 @@ class ResolvedCartItem
         $this->lineTotal = round($this->lineSubtotal - $this->discountAmount, 2);
     }
 
+    /**
+     * Unique key for this product-vendor allocation line (supports splitting one product across vendors).
+     */
+    public function lineKey(): string
+    {
+        return "{$this->product->id}:{$this->vendor->id}";
+    }
+
     public function applyDiscount(string $rule, string $label, float $amount): float
     {
         $remaining = round(max(0.0, $this->lineSubtotal - $this->discountAmount), 2);

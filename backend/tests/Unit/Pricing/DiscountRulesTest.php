@@ -58,7 +58,7 @@ class DiscountRulesTest extends TestCase
 
         $result = $rule->calculate($context);
         $this->assertSame(20.00, $result->totalAmount);
-        $this->assertSame([$electronicsItem->product->id => 20.00], $result->itemBreakdown);
+        $this->assertSame([$electronicsItem->lineKey() => 20.00], $result->itemBreakdown);
     }
 
     public function test_quantity_discount_rule_applies_tiered_thresholds(): void
@@ -78,6 +78,35 @@ class DiscountRulesTest extends TestCase
         $bulkItem = $this->makeResolvedItem('general-bulk', 20.00, 5);
         $bulkResult = $rule->calculate(new PricingContext([$bulkItem]));
         $this->assertSame(10.00, $bulkResult->totalAmount); // 100 * 10%
+    }
+
+    public function test_quantity_discount_rule_uses_combined_quantity_when_product_is_split_across_vendors(): void
+    {
+        $category = Category::factory()->create(['slug' => 'general-split', 'name' => 'General']);
+        $product = Product::factory()->create(['category_id' => $category->id]);
+        $product->setRelation('category', $category);
+
+        $vendorA = Vendor::factory()->create();
+        $vendorB = Vendor::factory()->create();
+        $offerA = VendorProduct::factory()->create(['vendor_id' => $vendorA->id, 'product_id' => $product->id, 'price' => 10.00, 'stock' => 3]);
+        $offerB = VendorProduct::factory()->create(['vendor_id' => $vendorB->id, 'product_id' => $product->id, 'price' => 20.00, 'stock' => 5]);
+
+        // 3 from Vendor A ($30) + 2 from Vendor B ($40) = 5 total units -> qualifies for 10% tier on both lines
+        $lineA = new ResolvedCartItem($product, $vendorA, $offerA, 3, 10.00, 30.00);
+        $lineB = new ResolvedCartItem($product, $vendorB, $offerB, 2, 20.00, 40.00);
+
+        $rule = new QuantityDiscountRule([
+            ['min_quantity' => 5, 'rate' => 0.10],
+            ['min_quantity' => 3, 'rate' => 0.05],
+        ]);
+
+        $result = $rule->calculate(new PricingContext([$lineA, $lineB]));
+
+        $this->assertSame(7.00, $result->totalAmount); // 3.00 + 4.00
+        $this->assertSame([
+            $lineA->lineKey() => 3.00,
+            $lineB->lineKey() => 4.00,
+        ], $result->itemBreakdown);
     }
 
     public function test_loyalty_customer_discount_rule_applies_only_to_loyalty_members(): void
@@ -117,7 +146,7 @@ class DiscountRulesTest extends TestCase
                     rule: $this->name(),
                     label: 'Custom $10 Promo',
                     totalAmount: 10.00,
-                    itemBreakdown: [$first->product->id => 10.00],
+                    itemBreakdown: [$first->lineKey() => 10.00],
                 );
             }
         };

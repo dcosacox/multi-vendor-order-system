@@ -170,4 +170,50 @@ class OrderProcessingTest extends TestCase
             ],
         ])->assertUnprocessable();
     }
+
+    public function test_single_product_exceeding_cheapest_vendor_stock_splits_across_vendors_and_creates_sub_orders(): void
+    {
+        Queue::fake();
+
+        $category = Category::factory()->create(['slug' => 'home-office', 'name' => 'Home & Office']);
+        $product = Product::factory()->create(['category_id' => $category->id, 'name' => 'Standing Desk']);
+
+        $cheapVendor = Vendor::factory()->create(['name' => 'Cheap Store']);
+        $nextVendor = Vendor::factory()->create(['name' => 'Backup Store']);
+
+        $cheapOffer = VendorProduct::factory()->create(['vendor_id' => $cheapVendor->id, 'product_id' => $product->id, 'price' => 100.00, 'stock' => 3]);
+        $nextOffer = VendorProduct::factory()->create(['vendor_id' => $nextVendor->id, 'product_id' => $product->id, 'price' => 120.00, 'stock' => 10]);
+
+        // Order 5 units: 3 from Cheap Store ($300) + 2 from Backup Store ($240) = $540 subtotal
+        // Combined qty = 5 -> 10% Quantity Discount on both allocations ($30 + $24 = $54) -> $486 total
+        $response = $this->postJson('/api/orders', [
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 5],
+            ],
+        ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('data.subtotal', 540)
+            ->assertJsonPath('data.discount_total', 54)
+            ->assertJsonPath('data.total', 486)
+            ->assertJsonCount(2, 'data.sub_orders');
+
+        // Stock exhausted on cheap vendor, remainder deducted from next vendor
+        $this->assertSame(0, $cheapOffer->fresh()->stock);
+        $this->assertSame(8, $nextOffer->fresh()->stock);
+
+        $order = Order::with('subOrders')->firstOrFail();
+        $cheapSub = $order->subOrders->firstWhere('vendor_id', $cheapVendor->id);
+        $nextSub = $order->subOrders->firstWhere('vendor_id', $nextVendor->id);
+
+        $this->assertSame(300.00, $cheapSub->subtotal);
+        $this->assertSame(30.00, $cheapSub->discount_total);
+        $this->assertSame(270.00, $cheapSub->total);
+
+        $this->assertSame(240.00, $nextSub->subtotal);
+        $this->assertSame(24.00, $nextSub->discount_total);
+        $this->assertSame(216.00, $nextSub->total);
+
+        Queue::assertPushed(NotifyVendorJob::class, 2);
+    }
 }

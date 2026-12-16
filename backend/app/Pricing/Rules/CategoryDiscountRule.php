@@ -55,7 +55,7 @@ class CategoryDiscountRule implements DiscountRuleInterface
             $amount = round($item->lineSubtotal * $rate, 2);
 
             if ($amount > 0) {
-                $breakdown[$item->product->id] = $amount;
+                $breakdown[$item->lineKey()] = $amount;
                 $total = round($total + $amount, 2);
                 $matchedCategories[$slug] = sprintf('%s (%d%%)', $category->name, (int) round($rate * 100));
             }

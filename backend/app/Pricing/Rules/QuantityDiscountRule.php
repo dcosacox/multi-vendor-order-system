@@ -30,8 +30,8 @@ class QuantityDiscountRule implements DiscountRuleInterface
 
     public function applies(PricingContext $context): bool
     {
-        foreach ($context->items as $item) {
-            if ($this->resolveRate($item->quantity) > 0) {
+        foreach ($this->productQuantities($context) as $totalQuantity) {
+            if ($this->resolveRate($totalQuantity) > 0) {
                 return true;
             }
         }
@@ -41,12 +41,14 @@ class QuantityDiscountRule implements DiscountRuleInterface
 
     public function calculate(PricingContext $context): DiscountResult
     {
+        $productQuantities = $this->productQuantities($context);
         $breakdown = [];
         $total = 0.0;
         $maxRate = 0.0;
 
         foreach ($context->items as $item) {
-            $rate = $this->resolveRate($item->quantity);
+            $combinedQty = $productQuantities[$item->product->id] ?? $item->quantity;
+            $rate = $this->resolveRate($combinedQty);
 
             if ($rate <= 0) {
                 continue;
@@ -55,7 +57,7 @@ class QuantityDiscountRule implements DiscountRuleInterface
             $amount = round($item->lineSubtotal * $rate, 2);
 
             if ($amount > 0) {
-                $breakdown[$item->product->id] = $amount;
+                $breakdown[$item->lineKey()] = $amount;
                 $total = round($total + $amount, 2);
                 $maxRate = max($maxRate, $rate);
             }
@@ -69,6 +71,24 @@ class QuantityDiscountRule implements DiscountRuleInterface
             totalAmount: $total,
             itemBreakdown: $breakdown,
         );
+    }
+
+    /**
+     * Sum total quantity per product across vendor splits so customers receive
+     * the bulk tier for the total units of a product they ordered.
+     *
+     * @return array<int, int>
+     */
+    private function productQuantities(PricingContext $context): array
+    {
+        $totals = [];
+
+        foreach ($context->items as $item) {
+            $productId = $item->product->id;
+            $totals[$productId] = ($totals[$productId] ?? 0) + $item->quantity;
+        }
+
+        return $totals;
     }
 
     private function resolveRate(int $quantity): float
